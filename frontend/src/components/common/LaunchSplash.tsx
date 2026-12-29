@@ -78,10 +78,16 @@ export function LaunchSplash({ forcePlay }: LaunchSplashProps = {}) {
       role="status"
       aria-label="Launching CinePulse"
       data-testid="launch-splash"
-      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-black px-4 py-6 transition-opacity duration-300 ease-out sm:px-8 ${
+      className={`fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-[#0A0F1E] px-0 py-0 transition-opacity duration-300 ease-out ${
         exiting ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
+      {/* Subtle cinematic glow so wide laptop viewports blend seamlessly with the intro video */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(244,63,94,0.10)_0%,rgba(10,15,30,0)_60%)]"
+      />
+
       <video
         ref={videoRef}
         src="/cinepulse-splash.mp4"
@@ -93,7 +99,13 @@ export function LaunchSplash({ forcePlay }: LaunchSplashProps = {}) {
         aria-hidden="true"
         onEnded={finishSplash}
         onError={finishSplash}
-        className="h-auto max-h-[70dvh] w-full max-w-[420px] object-contain sm:max-h-[78dvh] sm:max-w-[560px] md:max-w-[720px] lg:max-w-[840px]"
+        style={{
+          WebkitMaskImage:
+            'linear-gradient(to right, transparent 0%, black 6%, black 94%, transparent 100%)',
+          maskImage:
+            'linear-gradient(to right, transparent 0%, black 6%, black 94%, transparent 100%)',
+        }}
+        className="relative h-auto max-h-[70dvh] w-full max-w-[420px] object-contain sm:max-h-[92dvh] sm:max-w-[560px] md:max-h-[98dvh] md:max-w-[720px] lg:max-h-[100dvh] lg:max-w-[840px]"
       />
 
       <button
