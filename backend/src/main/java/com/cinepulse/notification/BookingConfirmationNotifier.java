@@ -2,7 +2,6 @@ package com.cinepulse.notification;
 
 import com.cinepulse.common.PasswordResetEmailPort;
 import com.cinepulse.ticket.QrTokenService;
-import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +26,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URLEncoder;
@@ -35,17 +33,14 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Free, zero-business-verification booking confirmation notifier supporting:
@@ -132,21 +127,6 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
     private final SmtpHtmlSender smtpSender;
     private final ObjectProvider<StringRedisTemplate> redisProvider;
     private ObjectProvider<QrTokenService> qrTokenServiceProvider;
-    private boolean gmailApiEnabled;
-    private String gmailClientId = "";
-    private String gmailClientSecret = "";
-    private String gmailRefreshToken = "";
-    private String gmailSenderEmail = "";
-    private String gmailSenderName = "CinePulse";
-    private String gmailTokenUrl = "https://oauth2.googleapis.com/token";
-    private String gmailApiBaseUrl = "https://gmail.googleapis.com";
-    private final AtomicReference<CachedAccessToken> gmailAccessTokenCache = new AtomicReference<>();
-
-    private record CachedAccessToken(String accessToken, Instant expiresAt) {
-        boolean isValid(Instant now) {
-            return StringUtils.hasText(accessToken) && expiresAt != null && now.isBefore(expiresAt);
-        }
-    }
 
     @FunctionalInterface
     interface SmtpHtmlSender {
@@ -178,15 +158,7 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
             @Value("${cinepulse.email.smtp-port:587}") int smtpPort,
             @Value("${cinepulse.email.smtp-username:}") String smtpUsername,
             @Value("${cinepulse.email.smtp-password:}") String smtpPassword,
-            @Value("${cinepulse.email.smtp-from-name:CinePulse}") String smtpFromName,
-            @Value("${cinepulse.email.gmail-api-enabled:false}") boolean gmailApiEnabled,
-            @Value("${cinepulse.email.gmail-client-id:}") String gmailClientId,
-            @Value("${cinepulse.email.gmail-client-secret:}") String gmailClientSecret,
-            @Value("${cinepulse.email.gmail-refresh-token:}") String gmailRefreshToken,
-            @Value("${cinepulse.email.gmail-sender-email:}") String gmailSenderEmail,
-            @Value("${cinepulse.email.gmail-sender-name:CinePulse}") String gmailSenderName,
-            @Value("${cinepulse.email.gmail-token-url:https://oauth2.googleapis.com/token}") String gmailTokenUrl,
-            @Value("${cinepulse.email.gmail-api-base-url:https://gmail.googleapis.com}") String gmailApiBaseUrl
+            @Value("${cinepulse.email.smtp-from-name:CinePulse}") String smtpFromName
     ) {
         this(
                 jdbcTemplate, jsonMapper, buildRestClient(),
@@ -197,33 +169,6 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
                 redisProvider
         );
         this.qrTokenServiceProvider = qrTokenServiceProvider;
-        configureGmailApi(
-                gmailApiEnabled, gmailClientId, gmailClientSecret, gmailRefreshToken,
-                gmailSenderEmail, gmailSenderName, gmailTokenUrl, gmailApiBaseUrl
-        );
-    }
-
-    void configureGmailApi(
-            boolean enabled,
-            String clientId,
-            String clientSecret,
-            String refreshToken,
-            String senderEmail,
-            String senderName,
-            String tokenUrl,
-            String apiBaseUrl
-    ) {
-        this.gmailApiEnabled = enabled;
-        this.gmailClientId = clientId == null ? "" : clientId.trim();
-        this.gmailClientSecret = clientSecret == null ? "" : clientSecret.trim();
-        this.gmailRefreshToken = refreshToken == null ? "" : refreshToken.trim();
-        this.gmailSenderEmail = StringUtils.hasText(senderEmail) ? senderEmail.trim() : this.smtpUsername;
-        this.gmailSenderName = StringUtils.hasText(senderName) ? senderName.trim() : this.smtpFromName;
-        this.gmailTokenUrl = (tokenUrl == null || tokenUrl.isBlank()
-                ? "https://oauth2.googleapis.com/token" : tokenUrl.trim()).replaceAll("/+$", "");
-        this.gmailApiBaseUrl = (apiBaseUrl == null || apiBaseUrl.isBlank()
-                ? "https://gmail.googleapis.com" : apiBaseUrl.trim()).replaceAll("/+$", "");
-        this.gmailAccessTokenCache.set(null);
     }
 
     BookingConfirmationNotifier(
@@ -378,46 +323,12 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
         }
     }
 
-    private boolean isGmailApiActive() {
-        return gmailApiEnabled
-                && StringUtils.hasText(gmailClientId)
-                && StringUtils.hasText(gmailClientSecret)
-                && StringUtils.hasText(gmailRefreshToken)
-                && StringUtils.hasText(gmailSenderEmail);
-    }
-
     private boolean isSmtpActive() {
         return smtpEnabled && StringUtils.hasText(smtpUsername) && StringUtils.hasText(smtpPassword);
     }
 
     private boolean isResendActive() {
         return emailEnabled && StringUtils.hasText(resendApiKey);
-    }
-
-    private boolean isAnyEmailChannelActive() {
-        return isGmailApiActive() || isSmtpActive() || isResendActive();
-    }
-
-    private MimeMessage buildMimeMessage(
-            Session session,
-            String fromEmail,
-            String fromName,
-            String to,
-            String subject,
-            String html,
-            byte[] inlineQrPng
-    ) throws Exception {
-        MimeMessage message = new MimeMessage(session);
-        boolean multipart = inlineQrPng != null && inlineQrPng.length > 0;
-        MimeMessageHelper helper = new MimeMessageHelper(message, multipart, "UTF-8");
-        helper.setFrom(fromEmail, fromName);
-        helper.setTo(to);
-        helper.setSubject(subject);
-        helper.setText(html, true);
-        if (multipart) {
-            helper.addInline("ticket-qr", new ByteArrayResource(inlineQrPng), "image/png");
-        }
-        return message;
     }
 
     private void defaultSmtpSend(String to, String subject, String html, byte[] inlineQrPng) throws Exception {
@@ -435,89 +346,17 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
         props.put("mail.smtp.timeout", "10000");
         props.put("mail.smtp.writetimeout", "10000");
 
-        MimeMessage message = buildMimeMessage(sender.getSession(), smtpUsername, smtpFromName, to, subject, html, inlineQrPng);
+        MimeMessage message = sender.createMimeMessage();
+        boolean multipart = inlineQrPng != null && inlineQrPng.length > 0;
+        MimeMessageHelper helper = new MimeMessageHelper(message, multipart, "UTF-8");
+        helper.setFrom(smtpUsername, smtpFromName);
+        helper.setTo(to);
+        helper.setSubject(subject);
+        helper.setText(html, true);
+        if (multipart) {
+            helper.addInline("ticket-qr", new ByteArrayResource(inlineQrPng), "image/png");
+        }
         sender.send(message);
-    }
-
-    @SuppressWarnings("unchecked")
-    private String fetchGmailAccessToken() {
-        Instant now = Instant.now();
-        CachedAccessToken cached = gmailAccessTokenCache.get();
-        if (cached != null && cached.isValid(now)) {
-            return cached.accessToken();
-        }
-        String form = "grant_type=refresh_token"
-                + "&client_id=" + URLEncoder.encode(gmailClientId, StandardCharsets.UTF_8)
-                + "&client_secret=" + URLEncoder.encode(gmailClientSecret, StandardCharsets.UTF_8)
-                + "&refresh_token=" + URLEncoder.encode(gmailRefreshToken, StandardCharsets.UTF_8);
-        String body = restClient.post()
-                .uri(gmailTokenUrl)
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .exchange((req, res) -> {
-                    int code = res.getStatusCode().value();
-                    if (code < 200 || code >= 300) {
-                        log.warn("Gmail OAuth2 token refresh rejected httpStatus={}", code);
-                        return null;
-                    }
-                    return res.bodyTo(String.class);
-                });
-        if (!StringUtils.hasText(body)) {
-            return null;
-        }
-        Map<String, Object> parsed = jsonMapper.readValue(body, Map.class);
-        Object tokenObj = parsed.get("access_token");
-        if (!(tokenObj instanceof String token) || !StringUtils.hasText(token)) {
-            log.warn("Gmail OAuth2 token response missing access_token");
-            return null;
-        }
-        long expiresIn = 3500L;
-        Object expObj = parsed.get("expires_in");
-        if (expObj instanceof Number n) {
-            expiresIn = Math.max(60L, n.longValue() - 60L);
-        }
-        gmailAccessTokenCache.set(new CachedAccessToken(token, now.plusSeconds(expiresIn)));
-        return token;
-    }
-
-    private void sendViaGmailApi(String to, String subject, String html, byte[] inlineQrPng, String logLabel) {
-        try {
-            String accessToken = fetchGmailAccessToken();
-            if (!StringUtils.hasText(accessToken)) {
-                log.warn("{} Gmail API skipped: unable to obtain access token", logLabel);
-                return;
-            }
-            MimeMessage message = buildMimeMessage(
-                    Session.getInstance(new Properties()),
-                    gmailSenderEmail,
-                    gmailSenderName,
-                    to,
-                    subject,
-                    html,
-                    inlineQrPng
-            );
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            message.writeTo(baos);
-            String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(baos.toByteArray());
-            Map<String, String> payload = Map.of("raw", raw);
-
-            Integer status = restClient.post()
-                    .uri(gmailApiBaseUrl + "/gmail/v1/users/me/messages/send")
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(jsonMapper.writeValueAsString(payload))
-                    .exchange((req, res) -> res.getStatusCode().value());
-            if (status != null && status >= 200 && status < 300) {
-                log.info("{} sent via Gmail API", logLabel);
-            } else {
-                if (status != null && status == 401) {
-                    gmailAccessTokenCache.set(null);
-                }
-                log.warn("{} Gmail API rejected httpStatus={}", logLabel, status);
-            }
-        } catch (Exception ex) {
-            log.warn("{} Gmail API failed: {}", logLabel, ex.getClass().getSimpleName());
-        }
     }
 
     private static RestClient buildRestClient() {
@@ -539,7 +378,7 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
                 ? lookupUserTelegramChatId(event.userId())
                 : null;
         boolean doTelegram = StringUtils.hasText(userTelegramChatId);
-        boolean doEmail = isAnyEmailChannelActive();
+        boolean doEmail = isSmtpActive() || isResendActive();
         if (!doTelegram && !doEmail) {
             return;
         }
@@ -839,7 +678,7 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
             String rawResetToken,
             long ttlMinutes
     ) {
-        if (!isAnyEmailChannelActive() || !StringUtils.hasText(rawResetToken)) {
+        if ((!isSmtpActive() && !isResendActive()) || !StringUtils.hasText(rawResetToken)) {
             return;
         }
         String encodedToken = URLEncoder.encode(rawResetToken.trim(), StandardCharsets.UTF_8);
@@ -864,13 +703,6 @@ public class BookingConfirmationNotifier implements PasswordResetEmailPort {
     }
 
     private void sendHtmlEmail(String userEmail, String subject, String html, byte[] inlineQrPng, String logLabel) {
-        if (isGmailApiActive()) {
-            if (!StringUtils.hasText(userEmail)) {
-                return;
-            }
-            sendViaGmailApi(userEmail.trim(), subject, html, inlineQrPng, logLabel);
-            return;
-        }
         if (isSmtpActive()) {
             if (!StringUtils.hasText(userEmail)) {
                 return;

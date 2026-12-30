@@ -89,15 +89,3 @@ services:
         sync: false
       - key: SMTP_FROM_NAME
         value: CinePulse
-      - key: GMAIL_API_ENABLED
-        value: "true"
-      - key: GMAIL_CLIENT_ID
-        sync: false
-      - key: GMAIL_CLIENT_SECRET
-        sync: false
-      - key: GMAIL_REFRESH_TOKEN
-        sync: false
-      - key: GMAIL_SENDER_EMAIL
-        value: cinepulse.ticket@gmail.com
-      - key: GMAIL_SENDER_NAME
-        value: CinePulse
