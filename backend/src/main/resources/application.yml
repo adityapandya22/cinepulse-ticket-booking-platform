@@ -89,6 +89,14 @@ cinepulse:
     smtp-username: ${SMTP_USERNAME:}
     smtp-password: ${SMTP_PASSWORD:}
     smtp-from-name: ${SMTP_FROM_NAME:CinePulse}
+    gmail-api-enabled: ${GMAIL_API_ENABLED:false}
+    gmail-client-id: ${GMAIL_CLIENT_ID:}
+    gmail-client-secret: ${GMAIL_CLIENT_SECRET:}
+    gmail-refresh-token: ${GMAIL_REFRESH_TOKEN:}
+    gmail-sender-email: ${GMAIL_SENDER_EMAIL:}
+    gmail-sender-name: ${GMAIL_SENDER_NAME:CinePulse}
+    gmail-token-url: ${GMAIL_TOKEN_URL:https://oauth2.googleapis.com/token}
+    gmail-api-base-url: ${GMAIL_API_BASE_URL:https://gmail.googleapis.com}
   payment:
     mode: ${PAYMENT_MODE:MOCK}
     stripe:

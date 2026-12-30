@@ -164,4 +164,67 @@ class BookingConfirmationNotifierUnitTest {
         org.assertj.core.api.Assertions.assertThat(stub[0]).isEqualTo((byte) 0x89);
         org.assertj.core.api.Assertions.assertThat(stub[1]).isEqualTo((byte) 0x50);
     }
+
+    @Test
+    void prefersGmailApiOverHttpsAndCachesAccessTokenAcrossEmails() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+        // Token fetched ONCE and cached for both emails
+        server.expect(requestTo("https://oauth2.googleapis.com/token"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().string(containsString("grant_type=refresh_token")))
+                .andExpect(content().string(containsString("client_id=cid-123")))
+                .andExpect(content().string(containsString("client_secret=csec-456")))
+                .andExpect(content().string(containsString("refresh_token=rtok-789")))
+                .andRespond(withSuccess("{\"access_token\":\"ya29.test_tok\",\"expires_in\":3600}", MediaType.APPLICATION_JSON));
+
+        java.util.List<String> decodedRaws = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            server.expect(requestTo("https://gmail.googleapis.com/gmail/v1/users/me/messages/send"))
+                    .andExpect(method(HttpMethod.POST))
+                    .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer ya29.test_tok"))
+                    .andExpect(req -> {
+                        String body = ((org.springframework.mock.http.client.MockClientHttpRequest) req).getBodyAsString();
+                        java.util.Map<?, ?> m = jsonMapper.readValue(body, java.util.Map.class);
+                        String raw = String.valueOf(m.get("raw"));
+                        decodedRaws.add(new String(java.util.Base64.getUrlDecoder().decode(raw), java.nio.charset.StandardCharsets.UTF_8));
+                    })
+                    .andRespond(withSuccess("{\"id\":\"msg_" + i + "\"}", MediaType.APPLICATION_JSON));
+        }
+
+        BookingConfirmationNotifier notifier = new BookingConfirmationNotifier(
+                mock(JdbcTemplate.class), jsonMapper, builder.build(),
+                false, "", "", "https://api.telegram.org",
+                true, "re_unused", "CinePulse <onboarding@resend.dev>", "override@example.com", "https://api.resend.com",
+                "https://cinepulse-frontend.adityapandya4729.workers.dev",
+                true, "smtp.gmail.com", 587, "unused@gmail.com", "abcd", "CinePulse",
+                (to, subject, html, qrPng) -> {
+                    throw new AssertionError("SMTP must not be called when Gmail API is active");
+                }
+        );
+        notifier.configureGmailApi(
+                true, "cid-123", "csec-456", "rtok-789",
+                "cinepulse.ticket@gmail.com", "CinePulse",
+                "https://oauth2.googleapis.com/token", "https://gmail.googleapis.com"
+        );
+
+        notifier.sendEmailQuietly(sample);
+        notifier.sendPasswordResetEmail("student@example.com", "Aditya", "tok_abc+123", 15L);
+        server.verify();
+
+        org.assertj.core.api.Assertions.assertThat(decodedRaws).hasSize(2);
+        org.assertj.core.api.Assertions.assertThat(decodedRaws.get(0))
+                .contains("cinepulse.ticket@gmail.com")
+                .contains("To: user@example.com")
+                .contains("TKT-9988");
+        String qpDecoded = decodedRaws.get(1)
+                .replace("=\r\n", "")
+                .replace("=\n", "")
+                .replace("=3D", "=");
+        org.assertj.core.api.Assertions.assertThat(qpDecoded)
+                .contains("cinepulse.ticket@gmail.com")
+                .contains("To: student@example.com")
+                .contains("https://cinepulse-frontend.adityapandya4729.workers.dev/reset-password?token=tok_abc%2B123");
+    }
 }
